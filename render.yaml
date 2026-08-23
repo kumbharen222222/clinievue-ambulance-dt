@@ -1,0 +1,33 @@
+services:
+  # Backend FastAPI Web Service
+  - type: web
+    name: clinivue-backend
+    env: python
+    rootDir: backend
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OCR_SPACE_API_KEY
+        sync: false
+
+  # Frontend Static Site
+  - type: web
+    name: clinivue-frontend
+    env: static
+    rootDir: frontend
+    buildCommand: "npm install && npm run build"
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_BASE_URL
+        fromService:
+          type: web
+          name: clinivue-backend
+          property: url
