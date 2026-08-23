@@ -30,4 +30,4 @@ services:
         fromService:
           type: web
           name: clinivue-backend
-          property: url
+          property: host
