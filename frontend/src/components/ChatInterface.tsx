@@ -136,6 +136,7 @@ export default function ChatInterface({ onContextUpdate, userUid, sessionId, onN
   };
 
   const quickPrompts = [
+    { emoji: '🚑', text: 'Emergency chest pain in Nagpur, need nearest hospital' },
     { emoji: '🫀', text: 'Angioplasty in Nagpur, budget 3 lakh, age 55' },
     { emoji: '🦵', text: 'Knee replacement cost in Mumbai' },
     { emoji: '👁️', text: 'Best hospitals for cataract surgery in Pune' },

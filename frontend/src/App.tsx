@@ -4,16 +4,20 @@ import InsightsPanel from './components/InsightsPanel'
 import ReportUploader from './components/ReportUploader'
 import SearchHistory from './components/SearchHistory'
 import LoginPage from './components/LoginPage'
+import AmbulanceTwinView from './components/AmbulanceTwinView'
 import { onAuthChange, logOut, type User } from './lib/firebase'
 import { generateSessionId } from './lib/searchHistory'
-import { MessageCircle, FileText, Clock, LogOut, Zap, Moon, Sun, ChevronDown } from 'lucide-react'
+import type { DispatchHospital } from './lib/ambulanceTwin'
+import { MessageCircle, FileText, Clock, LogOut, Zap, Moon, Sun, ChevronDown, Ambulance } from 'lucide-react'
 
-type TabKey = 'copilot' | 'reports' | 'history';
+type TabKey = 'copilot' | 'ambulance' | 'reports' | 'history';
 
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [contextData, setContextData] = useState<any>(null);
+  const [recommendedHospitals, setRecommendedHospitals] = useState<DispatchHospital[]>([]);
+  const [activeDispatchHospital, setActiveDispatchHospital] = useState<DispatchHospital | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('copilot');
   const [showSettings, setShowSettings] = useState(false);
   const [isDark, setIsDark] = useState(() => {
@@ -63,8 +67,14 @@ function App() {
     setContextData(data);
   };
 
+  const handleDispatchHospital = (hospital: DispatchHospital) => {
+    setActiveDispatchHospital(hospital);
+    setActiveTab('ambulance');
+  };
+
   const tabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
     { key: 'copilot', label: 'AI Assistant', icon: <MessageCircle size={16} /> },
+    { key: 'ambulance', label: 'Ambulance Twin', icon: <Ambulance size={16} /> },
     { key: 'reports', label: 'Lab Reports', icon: <FileText size={16} /> },
     { key: 'history', label: 'History', icon: <Clock size={16} /> },
   ];
@@ -178,11 +188,21 @@ function App() {
 
       {/* ─── Main ─── */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-0">
-        {/* Left — Chat / Reports / History */}
-        <div className={`${activeTab === 'copilot' ? 'lg:col-span-7' : 'lg:col-span-12 lg:max-w-5xl lg:mx-auto lg:w-full'} flex flex-col min-h-0 transition-all duration-300`}>
+        {/* Left — Chat / Ambulance Twin / Reports / History */}
+        <div className={`${activeTab === 'copilot' ? 'lg:col-span-7' : activeTab === 'ambulance' ? 'lg:col-span-12' : 'lg:col-span-12 lg:max-w-5xl lg:mx-auto lg:w-full'} flex flex-col min-h-0 transition-all duration-300`}>
           <div className={activeTab === 'copilot' ? 'h-full' : 'hidden'}>
             <ChatInterface onContextUpdate={handleContextUpdate} userUid={user.uid} sessionId={sessionId} onNewChat={handleNewChat} />
           </div>
+          {activeTab === 'ambulance' && (
+            <div className="h-full">
+              <AmbulanceTwinView
+                recommendedHospitals={recommendedHospitals}
+                activeHospital={activeDispatchHospital}
+                onSelectHospital={setActiveDispatchHospital}
+                isDark={isDark}
+              />
+            </div>
+          )}
           <div className={activeTab === 'reports' ? 'h-full' : 'hidden'}>
             <ReportUploader userUid={user.uid} />
           </div>
@@ -212,7 +232,11 @@ function App() {
               {/* Content */}
               <div className="flex-1 overflow-y-auto p-5">
                 {contextData ? (
-                  <InsightsPanel contextData={contextData} />
+                  <InsightsPanel
+                    contextData={contextData}
+                    onProvidersLoaded={setRecommendedHospitals}
+                    onDispatchHospital={handleDispatchHospital}
+                  />
                 ) : (
                   <div className="flex flex-col items-center justify-center h-full text-center px-8">
                     <div className="w-20 h-20 rounded-2xl bg-white dark:bg-slate-800 flex items-center justify-center mb-5 border border-slate-100 dark:border-white/10 shadow-sm animate-float">

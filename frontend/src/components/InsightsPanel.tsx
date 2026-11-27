@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react';
-import { ShieldCheck, IndianRupee, MapPin, Building2, AlertTriangle } from 'lucide-react';
+import { ShieldCheck, IndianRupee, MapPin, Building2, AlertTriangle, Ambulance } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { API_BASE_URL } from '../lib/api';
+import type { DispatchHospital } from '../lib/ambulanceTwin';
 
-export default function InsightsPanel({ contextData }: { contextData: any }) {
+interface InsightsPanelProps {
+  contextData: any;
+  onProvidersLoaded?: (hospitals: DispatchHospital[]) => void;
+  onDispatchHospital?: (hospital: DispatchHospital) => void;
+}
+
+export default function InsightsPanel({ contextData, onProvidersLoaded, onDispatchHospital }: InsightsPanelProps) {
   const [providers, setProviders] = useState<any[]>([]);
   const [costData, setCostData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -23,8 +30,22 @@ export default function InsightsPanel({ contextData }: { contextData: any }) {
         ]);
         const provData = await provRes.json();
         const costEstimate = await costRes.json();
-        setProviders(provData.providers || []);
+        const loadedProviders = provData.providers || [];
+        setProviders(loadedProviders);
         setCostData(costEstimate);
+        if (onProvidersLoaded && loadedProviders.length > 0) {
+          onProvidersLoaded(
+            loadedProviders.slice(0, 5).map((p: any) => ({
+              id: p.hospital_id || p.name,
+              name: p.name,
+              city: p.city || contextData.location,
+              distanceKm: p.score_breakdown?.distance_km ?? 5.5,
+              nabh: Boolean(p.nabh_accredited),
+              priceTier: p.price_tier,
+              specialty: contextData.procedure,
+            }))
+          );
+        }
       } catch (err) { console.error(err); }
       finally { setLoading(false); }
     };
@@ -206,6 +227,28 @@ export default function InsightsPanel({ contextData }: { contextData: any }) {
                 <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-2.5 ml-8 leading-relaxed bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-lg border border-slate-100 dark:border-white/5">
                   💬 {p.why_this_hospital}
                 </p>
+                {onDispatchHospital && (
+                  <div className="mt-2.5 ml-8 flex justify-end">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDispatchHospital({
+                          id: p.hospital_id || p.name,
+                          name: p.name,
+                          city: p.city || contextData?.location || 'Local',
+                          distanceKm: p.score_breakdown?.distance_km ?? 5.5,
+                          nabh: Boolean(p.nabh_accredited),
+                          priceTier: p.price_tier,
+                          specialty: contextData?.procedure,
+                        });
+                      }}
+                      className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/30 text-[11px] font-bold transition-colors"
+                    >
+                      <Ambulance size={13} />
+                      <span>Dispatch Ambulance Twin</span>
+                    </button>
+                  </div>
+                )}
               </motion.div>
             ))}
           </div>
