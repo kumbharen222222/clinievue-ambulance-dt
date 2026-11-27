@@ -3,7 +3,10 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 venv/
+.venv/
 .env
+.env.*
+!.env.example
 
 # Node
 node_modules/
@@ -22,3 +25,8 @@ Thumbs.db
 
 # Docker
 postgres_data/
+
+# Local application data
+backend/data/history.json
+backend/data/users.json
+backend/data/dispatches.json

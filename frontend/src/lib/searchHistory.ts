@@ -1,4 +1,5 @@
-import { API_BASE_URL } from './api';
+import { API_BASE_URL, type ReportParam } from './api';
+import { getAuthHeaders } from './auth';
 import { encryptData, decryptData } from './encryption';
 
 export type ChatMessage = {
@@ -15,11 +16,20 @@ export type ChatSession = {
   messages: ChatMessage[];
 };
 
+export type SearchResultData = {
+  summary?: string;
+  parameters?: ReportParam[];
+  parameterCount?: number;
+  confidence?: number;
+  recommendation?: string;
+  [key: string]: unknown;
+};
+
 export type SearchEntry = {
   id: string;
   type: 'chat' | 'cost' | 'report';
   query: string;
-  result: any;
+  result: SearchResultData | string | null;
   timestamp: string;
 };
 
@@ -38,10 +48,13 @@ function notifyListeners(data: HistoryData) {
 
 async function loadHistory(userUid: string): Promise<HistoryData> {
   try {
-    const res = await fetch(`${API_BASE}/${userUid}`);
+    const res = await fetch(`${API_BASE}/${userUid}`, {
+      headers: { ...getAuthHeaders() },
+    });
+    if (!res.ok) return { sessions: [], searches: [] };
     const data = await res.json();
     if (data.encryptedData) {
-      const decrypted = decryptData(data.encryptedData, userUid);
+      const decrypted = decryptData<HistoryData | SearchEntry[]>(data.encryptedData, userUid);
       if (decrypted && typeof decrypted === 'object') {
         // Handle migration from old format (array of SearchEntry)
         if (Array.isArray(decrypted)) {
@@ -62,9 +75,9 @@ async function loadHistory(userUid: string): Promise<HistoryData> {
 async function persistHistory(userUid: string, historyData: HistoryData): Promise<void> {
   const encrypted = encryptData(historyData, userUid);
   try {
-    await fetch(API_BASE, {
+    await fetch(`${API_BASE}/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
       body: JSON.stringify({ user_uid: userUid, encrypted_data: encrypted })
     });
   } catch (err) {
@@ -113,7 +126,7 @@ export async function saveSearch(
   userUid: string,
   type: SearchEntry['type'],
   query: string,
-  result: any
+  result: SearchEntry['result']
 ): Promise<void> {
   const data = await loadHistory(userUid);
 
@@ -157,7 +170,7 @@ export function subscribeHistory(
 
 export async function clearHistory(userUid: string): Promise<void> {
   try {
-    await fetch(`${API_BASE}/${userUid}`, { method: 'DELETE' });
+    await fetch(`${API_BASE}/${userUid}`, { method: 'DELETE', headers: { ...getAuthHeaders() } });
     notifyListeners({ sessions: [], searches: [] });
   } catch (error) {
     console.error("Error clearing history", error);

@@ -91,6 +91,7 @@ async def get_report(report_id: str):
         recommendation=report.get("recommendation"),
         home_remedies=report.get("home_remedies"),
         action_plan=report.get("action_plan"),
+        health_risks=report.get("health_risks"),
     )
 
 

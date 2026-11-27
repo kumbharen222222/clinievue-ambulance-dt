@@ -17,7 +17,7 @@ Clinivue is an AI-powered healthcare decision-support platform designed to help 
 - **Backend**: FastAPI (Python), Uvicorn
 - **AI / ML**: 
   - Google Gemini 2.0 Flash / 2.5 Flash (with Google Search Grounding)
-  - Groq Llama 3.3 70B (High-speed fallback engine)
+  - Groq Llama 3.3 70B (Primary chat engine)
 - **Auth & Security**: Firebase Auth, Crypto-js (AES-256)
 
 ## 🚀 Getting Started
@@ -25,8 +25,8 @@ Clinivue is an AI-powered healthcare decision-support platform designed to help 
 ### Prerequisites
 - Node.js (v18+)
 - Python 3.10+
-- Google AI Studio API Key (for Gemini)
-- Groq API Key (for Fallback)
+- Groq API Key (for chat)
+- Google AI Studio API Key (optional, for other live Gemini features)
 - Firebase Project configured for Web & Google Sign-In
 
 ### 1. Clone the repository
@@ -45,8 +45,8 @@ pip install -r requirements.txt
 
 Create a `.env` file in the `backend` directory:
 ```env
-GEMINI_API_KEY=your_gemini_api_key_here
 GROQ_API_KEY=your_groq_api_key_here
+GROQ_CHAT_MODEL=llama-3.3-70b-versatile
 ```
 
 Start the FastAPI server:

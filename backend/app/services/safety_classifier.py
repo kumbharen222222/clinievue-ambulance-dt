@@ -11,10 +11,39 @@ Hard constraints (non-negotiable) from the PDR:
 
 import re
 import json
-from typing import List, Tuple, Dict
+from typing import Any, List, Tuple, Dict
 from google import genai
 from google.genai import types as genai_types
+from groq import Groq
 from app.core.config import settings
+
+PROMPT_GUARD_THRESHOLD = 0.5
+
+
+def get_prompt_injection_score(text: str) -> float | None:
+    """Return Prompt Guard's injection score, or None if classification fails."""
+    if not settings.GROQ_API_KEY:
+        print("[SafetyClassifier] Prompt Guard unavailable: GROQ_API_KEY is not configured")
+        return None
+
+    try:
+        response = Groq(api_key=settings.GROQ_API_KEY).chat.completions.create(
+            model=settings.GROQ_PROMPT_GUARD_MODEL,
+            messages=[{"role": "user", "content": text}],
+            temperature=0,
+            max_tokens=8,
+        )
+        content = response.choices[0].message.content
+        if not content:
+            raise ValueError("Prompt Guard returned an empty score.")
+        score = float(content.strip())
+        if not 0.0 <= score <= 1.0:
+            raise ValueError("Prompt Guard returned a score outside the expected range.")
+        return score
+    except Exception as e:
+        print(f"[SafetyClassifier] Prompt Guard classification failed: {e}")
+        return None
+
 
 # ─── Restricted vocabulary ───────────────────────────────────────────────
 RESTRICTED_VERBS = [
@@ -90,7 +119,7 @@ def sanitize_llm_output(text: str) -> Tuple[str, List[str]]:
     return sanitized, blocked
 
 
-def generate_safe_recommendation(parameters: list) -> Dict[str, any]:
+def generate_safe_recommendation(parameters: list) -> Dict[str, Any]:
     """
     Generate guardrailed recommendations from parsed report parameters.
     Returns a dictionary with structured insights.
@@ -344,14 +373,15 @@ def _get_health_risks(abnormal_params: list) -> list:
     if not abnormal_params:
         return []
 
-    try:
-        client = genai.Client(api_key=settings.GEMINI_API_KEY)
-        
-        # Build a list of issues to search
-        issues_list = [f"{p.get('status', 'abnormal')} {p['name']} (value: {p['value']} {p.get('unit', '')})" for p in abnormal_params]
-        issues_text = "\n".join([f"- {issue}" for issue in issues_list])
+    if settings.GEMINI_API_KEY:
+        try:
+            client = genai.Client(api_key=settings.GEMINI_API_KEY)
 
-        prompt = f"""You are a medical explainer. Search the web for the medical consequences and health risks of the following abnormal lab results:
+            # Build a list of issues to search
+            issues_list = [f"{p.get('status', 'abnormal')} {p['name']} (value: {p['value']} {p.get('unit', '')})" for p in abnormal_params]
+            issues_text = "\n".join([f"- {issue}" for issue in issues_list])
+
+            prompt = f"""You are a medical explainer. Search the web for the medical consequences and health risks of the following abnormal lab results:
 
 {issues_text}
 
@@ -361,24 +391,24 @@ Return ONLY a valid JSON array of strings. Each string should be formatted like:
 Do NOT include any markdown blocks or intro text, just the raw JSON array.
 """
 
-        response = client.models.generate_content(
-            model="gemini-2.0-flash",
-            contents=prompt,
-            config=genai_types.GenerateContentConfig(
-                response_mime_type="application/json",
-                tools=[genai_types.Tool(
-                    google_search=genai_types.GoogleSearch()
-                )],
-            ),
-        )
-        
-        data = json.loads(response.text)
-        if isinstance(data, list):
-            return data
-            
-    except Exception as e:
-        print(f"[SafetyClassifier] Error fetching dynamic health risks: {e}")
-        
+            response = client.models.generate_content(
+                model=settings.GEMINI_MODEL,
+                contents=prompt,
+                config=genai_types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    tools=[genai_types.Tool(
+                        google_search=genai_types.GoogleSearch()
+                    )],
+                ),
+            )
+
+            data = json.loads(response.text)
+            if isinstance(data, list):
+                return data
+
+        except Exception as e:
+            print(f"[SafetyClassifier] Error fetching dynamic health risks: {e}")
+
     # Fallback to local hardcoded dictionary if API fails
     risks = []
     seen = set()

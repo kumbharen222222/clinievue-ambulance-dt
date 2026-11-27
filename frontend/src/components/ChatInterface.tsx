@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Send, Bot, User, Loader2, ShieldCheck, MapPin, PlusCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { saveSessionMessages, subscribeHistory, type ChatMessage } from '../lib/searchHistory';
-import { API_BASE_URL } from '../lib/api';
+import { API_BASE_URL, type IntentContext } from '../lib/api';
 
 type Message = {
   id: string;
@@ -10,8 +10,16 @@ type Message = {
   content: string;
 };
 
+type DetectedLocation = {
+  city: string;
+  label: string;
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+};
+
 interface ChatInterfaceProps {
-  onContextUpdate: (data: any) => void;
+  onContextUpdate: (data: IntentContext) => void;
   userUid: string;
   sessionId: string;
   onNewChat: () => void;
@@ -27,22 +35,18 @@ export default function ChatInterface({ onContextUpdate, userUid, sessionId, onN
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [userCity, setUserCity] = useState<string | null>(null);
+  const [userLocation, setUserLocation] = useState<DetectedLocation | null>(null);
   const [locating, setLocating] = useState(false);
+  const lastIntentRef = useRef<IntentContext | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    lastIntentRef.current = null;
+  }, [sessionId]);
+
   // Restore messages if this session already has history (e.g., after F5 refresh)
   useEffect(() => {
-    // Reset to default greeting whenever sessionId changes
-    setMessages([
-      {
-        id: '1',
-        role: 'assistant',
-        content: "Hi there! 👋 I'm Clinivue, your healthcare assistant. I can help you find the right hospitals, estimate treatment costs, and understand your lab reports.\n\nWhat can I help you with today?"
-      }
-    ]);
-
     let initialLoaded = false;
     const unsubscribe = subscribeHistory(userUid, (data) => {
       if (initialLoaded) return;
@@ -82,15 +86,65 @@ export default function ChatInterface({ onContextUpdate, userUid, sessionId, onN
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
       async (position) => {
+        const { latitude, longitude, accuracy } = position.coords;
         try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${position.coords.latitude}&lon=${position.coords.longitude}&format=json`);
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=jsonv2&addressdetails=1`
+          );
+          if (!res.ok) throw new Error('Reverse geocoding failed.');
           const data = await res.json();
-          const city = data.address.city || data.address.town || data.address.state_district || data.address.state;
-          if (city) {
-            setUserCity(city);
+          const address = data.address ?? {};
+          const city =
+            address.city ??
+            address.town ??
+            address.village ??
+            address.state_district ??
+            address.state ??
+            'Current location';
+          const parts = [
+            address.house_number,
+            address.road,
+            address.neighbourhood ?? address.suburb ?? address.village,
+            city,
+            address.state,
+          ].filter((part: unknown): part is string => typeof part === 'string' && Boolean(part.trim()));
+          const label = [...new Set(parts)].join(', ') || data.display_name || 'GPS coordinates';
+          const detectedLocation = { city, label, latitude, longitude, accuracy };
+          setUserLocation(detectedLocation);
+          if (lastIntentRef.current) {
+            const updatedIntent: IntentContext = {
+              ...lastIntentRef.current,
+              location: detectedLocation.city,
+              location_label: detectedLocation.label,
+              location_lat: detectedLocation.latitude,
+              location_lng: detectedLocation.longitude,
+              location_accuracy_m: detectedLocation.accuracy,
+            };
+            lastIntentRef.current = updatedIntent;
+            onContextUpdate(updatedIntent);
           }
         } catch (err) {
-          console.error("Reverse geocoding failed", err);
+          console.error('Reverse geocoding failed', err);
+          const detectedLocation = {
+            city: 'Current location',
+            label: 'GPS coordinates',
+            latitude,
+            longitude,
+            accuracy,
+          };
+          setUserLocation(detectedLocation);
+          if (lastIntentRef.current) {
+            const updatedIntent: IntentContext = {
+              ...lastIntentRef.current,
+              location: detectedLocation.city,
+              location_label: detectedLocation.label,
+              location_lat: detectedLocation.latitude,
+              location_lng: detectedLocation.longitude,
+              location_accuracy_m: detectedLocation.accuracy,
+            };
+            lastIntentRef.current = updatedIntent;
+            onContextUpdate(updatedIntent);
+          }
         } finally {
           setLocating(false);
         }
@@ -99,7 +153,8 @@ export default function ChatInterface({ onContextUpdate, userUid, sessionId, onN
         console.error(error);
         setLocating(false);
         alert("Unable to retrieve your location");
-      }
+      },
+      { enableHighAccuracy: true, timeout: 30000, maximumAge: 0 }
     );
   };
 
@@ -116,17 +171,30 @@ export default function ChatInterface({ onContextUpdate, userUid, sessionId, onN
       const response = await fetch(`${API_BASE_URL}/api/v1/chat/`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: userMessage.content, session_id: 'demo-session-id' })
+        body: JSON.stringify({ message: userMessage.content, session_id: sessionId })
       });
-      const data = await response.json();
+      if (!response.ok) throw new Error('Chat request failed');
+      const data: { reply: string; intent?: IntentContext } = await response.json();
       setMessages(prev => [...prev, { id: (Date.now() + 1).toString(), role: 'assistant', content: data.reply }]);
       
-      // Inject auto-detected city if the AI couldn't find one in the text
       if (data.intent) {
-        if (!data.intent.location && userCity) {
-          data.intent.location = userCity;
+        const intent: IntentContext = { ...data.intent };
+        const intentLocation = intent.location?.toLowerCase();
+        const shouldUseGps =
+          userLocation &&
+          (!intentLocation ||
+            (userLocation.city.toLowerCase() !== 'current location' &&
+              intentLocation.includes(userLocation.city.toLowerCase())));
+
+        if (userLocation && shouldUseGps) {
+          intent.location = intent.location || userLocation.city;
+          intent.location_label = userLocation.label;
+          intent.location_lat = userLocation.latitude;
+          intent.location_lng = userLocation.longitude;
+          intent.location_accuracy_m = userLocation.accuracy;
         }
-        onContextUpdate(data.intent);
+        lastIntentRef.current = intent;
+        onContextUpdate(intent);
       }
     } catch {
       setMessages(prev => [...prev, { id: (Date.now() + 1).toString(), role: 'assistant', content: 'Sorry, I had trouble connecting. Please check that the server is running and try again.' }]);
@@ -147,7 +215,7 @@ export default function ChatInterface({ onContextUpdate, userUid, sessionId, onN
       if (!line.trim()) return <div key={lineIdx} className="h-2"></div>;
 
       const isListItem = line.trim().startsWith('- ') || line.trim().startsWith('* ');
-      let content = isListItem ? line.trim().substring(2) : line;
+      const content = isListItem ? line.trim().substring(2) : line;
 
       // Handle bold (**text**)
       const parts = content.split(/(\*\*.*?\*\*|\*.*?\*|_.*?_|\[.*?\]\(.*?\))/g);
@@ -278,26 +346,31 @@ export default function ChatInterface({ onContextUpdate, userUid, sessionId, onN
 
       {/* Input */}
       <div className="p-5 bg-white dark:bg-slate-900/50 border-t border-slate-100 dark:border-white/5 flex-shrink-0 transition-colors duration-300">
-        {!userCity && (
-          <div className="mb-3 flex justify-start">
-            <button
-              onClick={detectLocation}
-              disabled={locating}
-              className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 hover:bg-teal-50 dark:hover:bg-teal-900/30 border border-slate-200 dark:border-slate-700 hover:border-teal-200 dark:hover:border-teal-500/50 rounded-full text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300 transition-colors"
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          {userLocation ? (
+            <span
+              title={`${userLocation.latitude.toFixed(5)}, ${userLocation.longitude.toFixed(5)}`}
+              className="flex min-w-0 items-center space-x-1.5 rounded-full border border-teal-200 bg-teal-50 px-3 py-1.5 text-[11px] font-bold text-teal-700 dark:border-teal-500/30 dark:bg-teal-500/10 dark:text-teal-400"
             >
-              {locating ? <Loader2 size={12} className="animate-spin" /> : <MapPin size={12} />}
-              <span>{locating ? "Detecting location..." : "Share Location for better results"}</span>
-            </button>
-          </div>
-        )}
-        {userCity && (
-          <div className="mb-3 flex justify-start">
-            <span className="flex items-center space-x-1.5 px-3 py-1.5 bg-teal-50 dark:bg-teal-500/10 border border-teal-200 dark:border-teal-500/30 rounded-full text-[11px] font-bold text-teal-700 dark:text-teal-400">
-              <MapPin size={12} />
-              <span>Location: {userCity}</span>
+              <MapPin size={12} className="shrink-0" />
+              <span className="truncate">
+                {userLocation.label} · GPS ±{Math.round(userLocation.accuracy)} m
+              </span>
             </span>
-          </div>
-        )}
+          ) : (
+            <span className="text-[11px] text-slate-400 dark:text-slate-500">
+              Share your location to find closer hospitals.
+            </span>
+          )}
+          <button
+            onClick={detectLocation}
+            disabled={locating}
+            className="flex shrink-0 items-center space-x-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-500 transition-colors hover:border-teal-200 hover:bg-teal-50 hover:text-teal-700 disabled:cursor-wait disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-400 dark:hover:border-teal-500/50 dark:hover:bg-teal-900/30 dark:hover:text-teal-300"
+          >
+            {locating ? <Loader2 size={12} className="animate-spin" /> : <MapPin size={12} />}
+            <span>{locating ? 'Detecting location...' : userLocation ? 'Update location' : 'Share location'}</span>
+          </button>
+        </div>
         <form onSubmit={handleSubmit} className="relative">
           <input
             ref={inputRef}

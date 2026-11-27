@@ -10,19 +10,19 @@ function deriveKey(userUid: string): string {
   return CryptoJS.SHA256(userUid + SALT).toString();
 }
 
-export function encryptData(data: any, userUid: string): string {
+export function encryptData(data: unknown, userUid: string): string {
   const key = deriveKey(userUid);
   const json = JSON.stringify(data);
   return CryptoJS.AES.encrypt(json, key).toString();
 }
 
-export function decryptData(encrypted: string, userUid: string): any {
+export function decryptData<T = unknown>(encrypted: string, userUid: string): T | null {
   try {
     const key = deriveKey(userUid);
     const bytes = CryptoJS.AES.decrypt(encrypted, key);
     const json = bytes.toString(CryptoJS.enc.Utf8);
     if (!json) return null;
-    return JSON.parse(json);
+    return JSON.parse(json) as T;
   } catch {
     return null;
   }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { CameraPreset, HotspotId, HotspotInfo } from '../lib/ambulanceTwin';
@@ -12,13 +12,6 @@ interface Ambulance3DSceneProps {
   onSelectHotspot: (id: HotspotId) => void;
   cameraPreset: CameraPreset;
   isDark: boolean;
-}
-
-interface ProjectedPin {
-  id: HotspotId;
-  x: number;
-  y: number;
-  visible: boolean;
 }
 
 const CAMERA_PRESET_POSITIONS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
@@ -39,7 +32,7 @@ export default function Ambulance3DScene({
   isDark,
 }: Ambulance3DSceneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [pins, setPins] = useState<ProjectedPin[]>([]);
+  const pinRefs = useRef<Partial<Record<HotspotId, HTMLButtonElement | null>>>({});
 
   // Mutable refs for animation loop without re-creating WebGL context
   const speedRef = useRef(speedKmh);
@@ -415,21 +408,23 @@ export default function Ambulance3DScene({
       controls.update();
       renderer.render(scene, camera);
 
-      // Project 3D hotspots to 2D screen coords
+      // Project 3D hotspots to 2D screen coords via DOM refs (avoids 60fps React re-renders)
       const w = container.clientWidth;
       const h = container.clientHeight;
-      const nextPins: ProjectedPin[] = hotspotsRef.current.map((hs) => {
+      hotspotsRef.current.forEach((hs) => {
+        const el = pinRefs.current[hs.id];
+        if (!el) return;
         tempVec.set(hs.position[0], hs.position[1] + ambulance.position.y, hs.position[2]);
         tempVec.project(camera);
         const visible = tempVec.z < 1 && tempVec.z > -1;
-        return {
-          id: hs.id,
-          x: (tempVec.x * 0.5 + 0.5) * w,
-          y: (-tempVec.y * 0.5 + 0.5) * h,
-          visible,
-        };
+        if (visible) {
+          el.style.display = 'block';
+          el.style.left = `${(tempVec.x * 0.5 + 0.5) * w}px`;
+          el.style.top = `${(-tempVec.y * 0.5 + 0.5) * h}px`;
+        } else {
+          el.style.display = 'none';
+        }
       });
-      setPins(nextPins);
     };
 
     animId = requestAnimationFrame(animate);
@@ -448,16 +443,16 @@ export default function Ambulance3DScene({
   return (
     <div ref={containerRef} className="relative w-full h-full select-none overflow-hidden rounded-2xl">
       {/* 2D Projected Interactive Hotspot Pins */}
-      {pins.map((pin) => {
-        if (!pin.visible) return null;
-        const info = hotspots.find((h) => h.id === pin.id);
-        if (!info) return null;
-        const isSelected = selectedHotspot === pin.id;
+      {hotspots.map((info) => {
+        const isSelected = selectedHotspot === info.id;
         return (
           <button
-            key={pin.id}
-            onClick={() => onSelectHotspot(pin.id)}
-            style={{ left: `${pin.x}px`, top: `${pin.y}px` }}
+            key={info.id}
+            ref={(el) => {
+              pinRefs.current[info.id] = el;
+            }}
+            onClick={() => onSelectHotspot(info.id)}
+            style={{ display: 'none' }}
             className={`absolute -translate-x-1/2 -translate-y-1/2 z-10 group transition-transform duration-150 ${
               isSelected ? 'scale-110 z-20' : 'hover:scale-110'
             }`}

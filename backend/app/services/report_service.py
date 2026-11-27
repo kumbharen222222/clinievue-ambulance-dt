@@ -224,7 +224,7 @@ def _extract_parameters_with_llm(file_bytes: bytes, mime_type: str) -> list:
     """
     Stage 3 — Use Gemini vision/text to extract structured lab parameters from the file.
     """
-    client = genai.Client(api_key=settings.GEMINI_API_KEY)
+    client = genai.Client(api_key=settings.GEMINI_API_KEY) if settings.GEMINI_API_KEY else None
 
     prompt = f"""You are a medical report parser. Extract ALL lab test parameters from the following report.
 
@@ -237,7 +237,7 @@ Return ONLY a valid JSON array of objects. If you cannot find any parameters, re
 """
 
     # --- Stage 3.1: Try Gemini (multimodal) with quick retries ---
-    for attempt in range(2):
+    for attempt in range(2) if client is not None else []:
         try:
             contents = []
             if mime_type.startswith("image/") or mime_type == "application/pdf":
@@ -248,7 +248,7 @@ Return ONLY a valid JSON array of objects. If you cannot find any parameters, re
                 contents.append(prompt + f"\n\nReport text:\n\"\"\"\n{text_data}\n\"\"\"")
 
             response = client.models.generate_content(
-                model="gemini-2.0-flash",
+                model=settings.GEMINI_MODEL,
                 contents=contents,
                 config=genai_types.GenerateContentConfig(
                     response_mime_type="application/json",
@@ -267,6 +267,8 @@ Return ONLY a valid JSON array of objects. If you cannot find any parameters, re
             else:
                 print(f"[ReportService] Gemini extraction failed: {e}")
                 break
+    if client is None:
+        print("[ReportService] No GEMINI_API_KEY configured, skipping Gemini extraction.")
     print("[ReportService] Gemini exhausted. Falling through to OCR.space + Groq...")
 
     # --- Stage 3.2: Try OCR.space + Groq (text-only fallback) ---
@@ -335,25 +337,34 @@ HERE IS THE OCR REPORT TEXT:
 \"\"\""""
                 
                 groq_client = Groq(api_key=settings.GROQ_API_KEY)
-                groq_response = groq_client.chat.completions.create(
-                    model="llama-3.3-70b-versatile",
-                    messages=[{"role": "system", "content": "You are a medical report data extractor. Output ONLY valid JSON arrays, no markdown, no explanation."}, 
-                              {"role": "user", "content": groq_prompt}],
-                    temperature=0.1,
+                groq_models = dict.fromkeys(
+                    model
+                    for model in (settings.GROQ_CHAT_MODEL, settings.GROQ_FALLBACK_MODEL)
+                    if model
                 )
-                groq_text = groq_response.choices[0].message.content
-                print(f"[ReportService] Groq raw response: {groq_text[:300]}")
-                start_idx = groq_text.find('[')
-                end_idx = groq_text.rfind(']')
-                if start_idx != -1 and end_idx != -1:
-                    groq_data = json.loads(groq_text[start_idx:end_idx+1])
-                    if isinstance(groq_data, list) and len(groq_data) > 0:
-                        print(f"[ReportService] Groq extracted {len(groq_data)} parameters successfully!")
-                        return groq_data
-                    else:
-                        print("[ReportService] Groq returned empty parameter list.")
-                else:
-                    print("[ReportService] Groq response did not contain a JSON array.")
+                for model in groq_models:
+                    try:
+                        groq_response = groq_client.chat.completions.create(
+                            model=model,
+                            messages=[
+                                {"role": "system", "content": "You are a medical report data extractor. Output ONLY valid JSON arrays, no markdown, no explanation."},
+                                {"role": "user", "content": groq_prompt},
+                            ],
+                            temperature=0.1,
+                        )
+                        groq_text = groq_response.choices[0].message.content
+                        if not groq_text:
+                            raise ValueError("Groq returned an empty parameter list.")
+                        start_idx = groq_text.find('[')
+                        end_idx = groq_text.rfind(']')
+                        if start_idx != -1 and end_idx != -1:
+                            groq_data = json.loads(groq_text[start_idx:end_idx + 1])
+                            if isinstance(groq_data, list) and len(groq_data) > 0:
+                                print(f"[ReportService] Groq extracted {len(groq_data)} parameters with {model}.")
+                                return groq_data
+                        print(f"[ReportService] Groq returned no valid parameter list ({model}).")
+                    except Exception as groq_err:
+                        print(f"[ReportService] Groq fallback failed ({model}): {groq_err}")
             else:
                 print("[ReportService] No text could be extracted from the file. All OCR methods failed.")
 
@@ -371,6 +382,7 @@ def _regex_extract_parameters(text: str) -> list:
     """Fallback regex-based extraction of lab values."""
     patterns = [
         r"([\w\s]+?)\s*[:=]\s*([\d.]+)\s*(mg/dL|g/dL|%|U/L|µIU/mL|ng/dL|µg/dL|ng/mL|pg/mL|mEq/L|mm/hr|K/µL|M/µL|µg/dL)",
+        r"([\w\s]+?)\s+([\d.]+)\s*(mg/dL|g/dL|%|U/L|µIU/mL|ng/dL|µg/dL|ng/mL|pg/mL|mEq/L|mm/hr|K/µL|M/µL|µg/dL)",
     ]
     results = []
     for pattern in patterns:
@@ -439,7 +451,7 @@ def _process_report_async(report_id: str, file_bytes: bytes, mime_type: str):
                 text_data = ""
                 if mime_type == "application/pdf":
                     pdf_reader = pypdf.PdfReader(io.BytesIO(file_bytes))
-                    text_data = "".join([page.extract_text() for page in pdf_reader.pages])
+                    text_data = "\n".join([(page.extract_text() or "") for page in pdf_reader.pages])
                 else:
                     text_data = file_bytes.decode('utf-8', errors='ignore')
                 
@@ -454,33 +466,38 @@ def _process_report_async(report_id: str, file_bytes: bytes, mime_type: str):
         _report_store[report_id]["progress_pct"] = 60
         parameters = []
         for p in raw_params:
+            if not isinstance(p, dict):
+                continue
+            param_name = str(p.get("name") or "").strip()
+            if not param_name:
+                continue
             # Skip invalid parameters returned by LLM (e.g. null values)
             val = p.get("value")
             if val is None:
                 continue
             
             try:
-                p["value"] = float(val)
+                parsed_val = float(val)
             except (ValueError, TypeError):
                 # Keep as string for non-numeric results (like 'Nil', 'Clear')
-                p["value"] = str(val).strip()
+                parsed_val = str(val).strip()
                 
-            ref_range, ref_unit = _get_reference(p["name"])
+            ref_range, ref_unit = _get_reference(param_name)
             if ref_range is None:
                 ref_range = (0, 0)
 
             # Stage 6 — Flag
-            status, severity = _determine_status_severity(p["value"], ref_range)
+            status, severity = _determine_status_severity(parsed_val, ref_range)
 
             # Stage 7 — Explain
             explanation = _generate_explanation(
-                p["name"], p["value"], status, severity, ref_range
+                param_name, parsed_val, status, severity, ref_range
             )
 
             parameters.append({
-                "name": p["name"],
-                "value": p["value"],
-                "unit": p.get("unit", ref_unit),
+                "name": param_name,
+                "value": parsed_val,
+                "unit": str(p.get("unit") or ref_unit or ""),
                 "status": status,
                 "severity": severity if status != "normal" else "normal",
                 "reference_range": list(ref_range),
@@ -493,16 +510,24 @@ def _process_report_async(report_id: str, file_bytes: bytes, mime_type: str):
         abnormal = [p for p in parameters if p["status"] != "normal"]
         if abnormal:
             summary = f"{len(abnormal)} parameter(s) are outside the normal range. Consultation with a physician is recommended."
+        elif not parameters:
+            summary = "Could not extract any lab parameters from this report. Upload a clearer or text-readable copy for analysis."
         else:
             summary = "All parameters appear within normal ranges. Continue routine health check-ups."
 
         # Generate safe recommendation using the guardrailed engine
         rec_data = generate_safe_recommendation(parameters)
+        if not parameters:
+            rec_data = {
+                "recommendation_text": "We could not extract any lab parameters. No normal or abnormal status should be inferred. Please provide a clearer report or consult a qualified healthcare professional.",
+                "home_remedies": [],
+                "action_plan": ["Upload a clearer or text-readable lab report.", "Consult a qualified healthcare professional for interpretation."],
+            }
         sanitized_rec, _ = sanitize_llm_output(rec_data["recommendation_text"])
 
         # Calculate overall confidence
-        matched = sum(1 for p in raw_params if _get_reference(p["name"])[0] is not None)
-        confidence = round(matched / max(len(raw_params), 1), 2)
+        matched = sum(1 for p in parameters if _get_reference(p["name"])[0] is not None)
+        confidence = round(matched / max(len(parameters), 1), 2)
 
         _report_store[report_id].update({
             "status": "complete",

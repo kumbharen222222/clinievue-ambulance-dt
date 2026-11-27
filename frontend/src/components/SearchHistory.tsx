@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Clock, MessageCircle, IndianRupee, FileText, Trash2, ChevronRight, ChevronDown, Search, Lock, Bot, User } from 'lucide-react';
 import { subscribeHistory, clearHistory, type HistoryData, type ChatSession } from '../lib/searchHistory';
+import type { ReportParam } from '../lib/api';
 import { motion, AnimatePresence } from 'framer-motion';
 
 interface SearchHistoryProps {
@@ -153,7 +154,7 @@ export default function SearchHistory({ userUid }: SearchHistoryProps) {
                   {expandedSearchId === entry.id && (
                     <motion.div initial={{ height: 0 }} animate={{ height: 'auto' }} className="px-4 pb-3 border-t border-slate-50 dark:border-white/5 bg-slate-50/30 dark:bg-transparent">
                       <div className="mt-2 space-y-2">
-                        {entry.type === 'report' && entry.result?.summary ? (
+                        {entry.type === 'report' && typeof entry.result === 'object' && entry.result !== null && entry.result.summary ? (
                           <>
                             {/* Summary */}
                             <div className="bg-white dark:bg-slate-800/60 rounded-lg p-3 border border-slate-100 dark:border-white/5">
@@ -167,7 +168,7 @@ export default function SearchHistory({ userUid }: SearchHistoryProps) {
                                   <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">{entry.result.parameters.length} Parameters</p>
                                 </div>
                                 <div className="divide-y divide-slate-50 dark:divide-white/5">
-                                  {entry.result.parameters.map((p: any, i: number) => (
+                                  {entry.result.parameters.map((p: ReportParam, i: number) => (
                                     <div key={i} className="px-3 py-2 flex items-center justify-between">
                                       <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">{p.name}</span>
                                       <div className="flex items-center space-x-2">

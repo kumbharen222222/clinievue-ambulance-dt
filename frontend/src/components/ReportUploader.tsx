@@ -3,9 +3,8 @@ import { Upload, Loader2, CheckCircle2, AlertTriangle, XCircle, ArrowDown, Shiel
 import ReactMarkdown from 'react-markdown';
 import { motion, AnimatePresence } from 'framer-motion';
 import { saveSearch } from '../lib/searchHistory';
-import { API_BASE_URL } from '../lib/api';
+import { API_BASE_URL, type Provider, type ReportParam } from '../lib/api';
 
-type ReportParam = { name: string; value: number; unit: string; status: string; severity: string; reference_range: number[]; explanation: string; };
 type ReportData = { report_id: string; status: string; parsed_at?: string; confidence?: number; parameters?: ReportParam[]; summary?: string; recommendation?: string; home_remedies?: string[]; action_plan?: string[]; health_risks?: string[]; disclaimer?: string; progress_pct?: number; };
 
 const STATUS_CFG: Record<string, { bg: string; text: string; icon: React.ReactNode }> = {
@@ -33,7 +32,7 @@ export default function ReportUploader({ userUid }: { userUid: string }) {
 
   // Hospital Recommendation States
   const [location, setLocation] = useState('');
-  const [hospitals, setHospitals] = useState<any[]>([]);
+  const [hospitals, setHospitals] = useState<Provider[]>([]);
   const [hospitalsLoading, setHospitalsLoading] = useState(false);
   const [hospitalError, setHospitalError] = useState<string | null>(null);
 
@@ -50,27 +49,29 @@ export default function ReportUploader({ userUid }: { userUid: string }) {
       });
       if (!res.ok) throw new Error('Failed to fetch hospitals');
       const data = await res.json();
-      if (data.providers && data.providers.length > 0 && data.providers[0]._error !== "quota_exceeded") {
+      if (data.providers && data.providers.length > 0) {
         setHospitals(data.providers);
       } else {
         setHospitalError(data.confidence?.assumptions?.[0] || 'Could not find hospitals in this area.');
         setHospitals([]);
       }
-    } catch (err: any) {
-      setHospitalError(err.message || 'Error fetching hospitals.');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Error fetching hospitals.';
+      setHospitalError(msg);
       setHospitals([]);
     } finally {
       setHospitalsLoading(false);
     }
   };
 
-  const pollReport = useCallback(async (reportId: string) => {
+  const pollReport = useCallback(async (reportId: string, uploadedName: string) => {
     let attempt = 0;
     const poll = async () => {
       if (cancelledRef.current) return;
       attempt++;
       try {
         const res = await fetch(`${API_BASE_URL}/api/v1/report/${reportId}`);
+        if (!res.ok) throw new Error('Failed to check report status');
         const data = await res.json();
         if (cancelledRef.current) return;
         if (data.status === 'complete' || data.status === 'failed' || data.status === 'cancelled') {
@@ -81,7 +82,7 @@ export default function ReportUploader({ userUid }: { userUid: string }) {
           setReportData(data);
           setUploading(false);
           if (data.status === 'complete') {
-            saveSearch(userUid, 'report', fileName, {
+            saveSearch(userUid, 'report', uploadedName, {
               summary: data.summary,
               parameters: data.parameters,
               parameterCount: data.parameters?.length || 0,
@@ -96,7 +97,7 @@ export default function ReportUploader({ userUid }: { userUid: string }) {
       } catch { setError('Connection lost.'); setUploading(false); }
     };
     poll();
-  }, []);
+  }, [userUid]);
 
   const handleCancel = async () => {
     cancelledRef.current = true;
@@ -104,7 +105,9 @@ export default function ReportUploader({ userUid }: { userUid: string }) {
     if (reportId) {
       try {
         await fetch(`${API_BASE_URL}/api/v1/report/${reportId}/cancel`, { method: 'POST' });
-      } catch {}
+      } catch {
+        // Ignore cancel request errors
+      }
     }
     setUploading(false);
     setReportData(null);
@@ -127,8 +130,12 @@ export default function ReportUploader({ userUid }: { userUid: string }) {
       const data = await res.json();
       currentReportId.current = data.report_id;
       setReportData({ report_id: data.report_id, status: 'processing', progress_pct: 5 });
-      pollReport(data.report_id);
-    } catch (err: any) { setError(err.message); setUploading(false); }
+      pollReport(data.report_id, file.name);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Upload failed';
+      setError(msg);
+      setUploading(false);
+    }
   };
 
   return (
@@ -148,7 +155,12 @@ export default function ReportUploader({ userUid }: { userUid: string }) {
         {/* Upload Zone */}
         {!reportData?.parameters && (
           <div
-            onDrop={(e) => { e.preventDefault(); setDragActive(false); e.dataTransfer.files?.[0] && handleUpload(e.dataTransfer.files[0]); }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+              const droppedFile = e.dataTransfer.files?.[0];
+              if (droppedFile) handleUpload(droppedFile);
+            }}
             onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
             onDragLeave={() => setDragActive(false)}
             onClick={() => fileInputRef.current?.click()}
@@ -165,6 +177,7 @@ export default function ReportUploader({ userUid }: { userUid: string }) {
               <div>
                 <p className="text-slate-700 dark:text-slate-200 font-bold text-sm">{dragActive ? 'Drop to analyze' : 'Upload Your Lab Report'}</p>
                 <p className="text-slate-400 dark:text-slate-500 text-xs mt-1">PDF, JPEG, or PNG · Max 20 MB</p>
+                <p className="text-teal-600 dark:text-teal-400 text-[11px] mt-2 font-medium">✓ Best results: Digital PDFs or high-contrast scans</p>
               </div>
             </div>
           </div>
@@ -369,7 +382,7 @@ export default function ReportUploader({ userUid }: { userUid: string }) {
                           </a>
                           <div className="flex items-center space-x-1 bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded text-[10px] font-bold">
                             <Star size={10} className="fill-current" />
-                            <span>{(h.score_breakdown?.reputation * 5).toFixed(1) || '4.5'}</span>
+                            <span>{((h.score_breakdown?.reputation ?? 0.9) * 5).toFixed(1)}</span>
                           </div>
                         </div>
                         <div className="flex items-center space-x-2 text-[11px] text-slate-500 dark:text-slate-400 mb-2">

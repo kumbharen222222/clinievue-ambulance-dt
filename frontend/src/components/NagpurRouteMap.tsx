@@ -45,7 +45,7 @@ export default function NagpurRouteMap({
       center: [21.125, 79.075],
       zoom: 12,
       zoomControl: true,
-      attributionControl: false,
+      attributionControl: true,
     });
 
     const pickupMarker = L.circleMarker([NAGPUR_PICKUP.lat, NAGPUR_PICKUP.lng], {
@@ -60,14 +60,14 @@ export default function NagpurRouteMap({
     const hospitalGroup = L.layerGroup().addTo(map);
     hospitalLayerRef.current = hospitalGroup;
 
-    const routeLine = L.polyline(routeCoords, {
-      color: greenCorridor ? '#14b8a6' : '#3b82f6',
+    const routeLine = L.polyline([], {
+      color: '#14b8a6',
       weight: 4,
       opacity: 0.85,
     }).addTo(map);
     routeLayerRef.current = routeLine;
 
-    const pulse = L.circleMarker([ambulanceLat, ambulanceLng], {
+    const pulse = L.circleMarker([NAGPUR_PICKUP.lat, NAGPUR_PICKUP.lng], {
       radius: 11,
       color: '#ef4444',
       weight: 1.5,
@@ -76,7 +76,7 @@ export default function NagpurRouteMap({
     }).addTo(map);
     ambulancePulseRef.current = pulse;
 
-    const amb = L.circleMarker([ambulanceLat, ambulanceLng], {
+    const amb = L.circleMarker([NAGPUR_PICKUP.lat, NAGPUR_PICKUP.lng], {
       radius: 6,
       color: '#ffffff',
       weight: 2.5,
@@ -91,6 +91,11 @@ export default function NagpurRouteMap({
     return () => {
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
+      routeLayerRef.current = null;
+      ambulanceMarkerRef.current = null;
+      ambulancePulseRef.current = null;
+      hospitalLayerRef.current = null;
     };
   }, []);
 
@@ -99,11 +104,14 @@ export default function NagpurRouteMap({
     const map = mapRef.current;
     if (!map) return;
 
-    if (!tileLayerRef.current) {
+    if (!tileLayerRef.current || !map.hasLayer(tileLayerRef.current)) {
       tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
       }).addTo(map);
     }
+
+    requestAnimationFrame(() => map.invalidateSize());
 
     const tilePane = map.getPane('tilePane');
     if (tilePane) {
